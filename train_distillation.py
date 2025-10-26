@@ -2,19 +2,9 @@
 知识蒸馏训练脚本
 用于训练YOLO-World学生模型，通过教师模型的知识蒸馏提升精度
 
-使用方法（推荐使用官方预训练模型）：
-    # 使用官方轻量级模型作为学生
-    python train_distillation.py --teacher yolov8x-worldv2.pt --student yolov8s-worldv2.pt --data data.yaml --epochs 300
-    
-    # 或使用自定义YAML配置
-    python train_distillation.py --teacher yolov8x-worldv2.pt --student yolov8n-worldv2-student.yaml --data data.yaml --epochs 300
-
 参数说明：
-    --teacher: 教师模型路径（.pt文件，如 yolov8x-worldv2.pt）
-    --student: 学生模型（支持以下几种方式）：
-               - 官方预训练模型：yolov8s-worldv2.pt（推荐）
-               - 官方模型名称：yolov8s-worldv2
-               - 自定义YAML配置：yolov8n-worldv2-student.yaml
+    --teacher: 教师模型路径
+    --student: 学生模型
     --data: 数据集配置文件
     --epochs: 训练轮次
     --batch: 批量大小
@@ -28,11 +18,6 @@
     --temperature: 蒸馏温度
     --project: 项目名称
     --name: 实验名称
-
-推荐的教师-学生模型组合：
-    - 教师: YOLOv8x-worldv2, 学生: YOLOv8s-worldv2 (推荐，8倍压缩)
-    - 教师: YOLOv8x-worldv2, 学生: YOLOv8m-worldv2 (中等压缩)
-    - 教师: YOLOv8l-worldv2, 学生: YOLOv8s-worldv2 (适度压缩)
 """
 
 import warnings
@@ -53,7 +38,7 @@ def parse_args():
     # 必需参数
     parser.add_argument('--teacher', type=str, required=True,
                         help='教师模型路径（.pt文件）')
-    parser.add_argument('--student', type=str, default='yolov8m-worldv2.pt',
+    parser.add_argument('--student', type=str, default='yolov8s-worldv2',
                         help='学生模型')
     parser.add_argument('--data', type=str, default='data.yaml',
                         help='数据集配置文件路径')
@@ -65,7 +50,7 @@ def parse_args():
                         help='批量大小')
     parser.add_argument('--imgsz', type=int, default=640,
                         help='训练图像尺寸')
-    parser.add_argument('--device', type=str, default='2',
+    parser.add_argument('--device', type=str, default='3',
                         help='训练设备 (e.g., 0 or 0,1,2,3 or cpu)')
     parser.add_argument('--workers', type=int, default=8,
                         help='数据加载工作线程数')
@@ -123,7 +108,7 @@ def parse_args():
                         help='从checkpoint恢复训练')
     parser.add_argument('--seed', type=int, default=0,
                         help='随机种子')
-    parser.add_argument('--pretrained', type=str, default='',
+    parser.add_argument('--pretrained', type=str, default='/home/zhz/workspace/python/yolo-world/yolov8s-worldv2.pt',
                         help='预训练权重路径（用于学生模型）')
     
     return parser.parse_args()

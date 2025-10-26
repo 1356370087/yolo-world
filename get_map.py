@@ -12,11 +12,11 @@ def val():
     print("="*80)
     
     # 配置参数
-    model_path = "/home/zhz/workspace/python/yolo-world/runs/distillation/exp/weights/best.pt"
-    data_yaml = "/home/zhz/workspace/python/yolo-world/data.yaml"
+    model_path = "/home/zhz/workspace/python/yolo-world/runs/detect/train/weights/best.pt"
+    data_yaml = "/home/zhz/workspace/python/yolo-world/data/military/data.yaml"
     batch_size = 16
     img_size = 640
-    device = 0
+    device = 1
     workers = 8
     
     print(f"\n模型路径: {model_path}")
