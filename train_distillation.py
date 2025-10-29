@@ -38,76 +38,96 @@ def parse_args():
     # 必需参数
     parser.add_argument('--teacher', type=str, required=True,
                         help='教师模型路径（.pt文件）')
-    parser.add_argument('--student', type=str, default='yolov8s-worldv2',
+    parser.add_argument('--student', type=str, default='yolov8s-worldv2.pt',
                         help='学生模型')
-    parser.add_argument('--data', type=str, default='data.yaml',
+    parser.add_argument('--data', type=str, default='/home/zhz/workspace/python/yolo-world/data/military/data.yaml',
                         help='数据集配置文件路径')
     
     # 训练参数
     parser.add_argument('--epochs', type=int, default=300,
                         help='训练轮次')
+
     parser.add_argument('--batch', type=int, default=16,
                         help='批量大小')
+
     parser.add_argument('--imgsz', type=int, default=640,
                         help='训练图像尺寸')
+
     parser.add_argument('--device', type=str, default='3',
                         help='训练设备 (e.g., 0 or 0,1,2,3 or cpu)')
+
     parser.add_argument('--workers', type=int, default=8,
                         help='数据加载工作线程数')
+
     parser.add_argument('--optimizer', type=str, default='SGD',
                         help='优化器 (SGD, Adam, AdamW)')
+
     parser.add_argument('--lr0', type=float, default=0.01,
                         help='初始学习率')
+
     parser.add_argument('--lrf', type=float, default=0.01,
                         help='最终学习率 (lr0 * lrf)')
+
     parser.add_argument('--momentum', type=float, default=0.937,
                         help='SGD动量/Adam beta1')
+
     parser.add_argument('--weight_decay', type=float, default=0.0005,
                         help='权重衰减')
+
     parser.add_argument('--warmup_epochs', type=float, default=3.0,
                         help='预热轮次')
-    parser.add_argument('--patience', type=int, default=50,
-                        help='早停patience')
+
     parser.add_argument('--amp', action='store_true', default=True,
                         help='自动混合精度训练')
-    parser.add_argument('--cache', action='store_true', default=True,
+
+    parser.add_argument('--cache', action='store_true', default=False,
                         help='在内存中缓存图像')
     
     # 蒸馏参数
     parser.add_argument('--alpha_feature', type=float, default=2.0,
                         help='特征蒸馏损失权重')
+
     parser.add_argument('--alpha_response', type=float, default=1.0,
                         help='响应蒸馏损失权重')
+
     parser.add_argument('--alpha_relation', type=float, default=0.5,
                         help='关系蒸馏损失权重')
+
     parser.add_argument('--alpha_hard', type=float, default=0.5,
                         help='原始损失权重（硬标签）')
+
     parser.add_argument('--temperature', type=float, default=3.0,
                         help='蒸馏温度')
+
     parser.add_argument('--use_attention', action='store_true', default=True,
                         help='在特征蒸馏中使用注意力机制')
+
     parser.add_argument('--progressive_distill', action='store_true', default=True,
                         help='使用渐进式蒸馏（动态调整权重）')
     
     # 输出参数
     parser.add_argument('--project', type=str, default='runs/distillation',
                         help='项目目录')
-    parser.add_argument('--name', type=str, default='exp',
+
+    parser.add_argument('--name', type=str, default='',
                         help='实验名称')
+
     parser.add_argument('--exist_ok', action='store_true',
                         help='如果项目/名称存在则覆盖')
+
     parser.add_argument('--save_period', type=int, default=-1,
                         help='每N个epoch保存一次checkpoint (-1表示仅保存最后)')
+
     parser.add_argument('--plots', action='store_true', default=True,
                         help='保存训练图表')
+
     parser.add_argument('--val', action='store_true', default=True,
                         help='训练期间验证')
     
     # 其他参数
     parser.add_argument('--resume', type=str, default='',
                         help='从checkpoint恢复训练')
-    parser.add_argument('--seed', type=int, default=0,
-                        help='随机种子')
+
     parser.add_argument('--pretrained', type=str, default='/home/zhz/workspace/python/yolo-world/yolov8s-worldv2.pt',
                         help='预训练权重路径（用于学生模型）')
     
@@ -174,7 +194,6 @@ def main():
         'momentum': args.momentum,
         'weight_decay': args.weight_decay,
         'warmup_epochs': args.warmup_epochs,
-        'patience': args.patience,
         'amp': args.amp,
         'cache': args.cache,
         
@@ -195,7 +214,6 @@ def main():
         'save_period': args.save_period,
         'plots': args.plots,
         'val': args.val,
-        'seed': args.seed,
     }
     
     # 如果指定了预训练权重

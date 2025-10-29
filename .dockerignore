@@ -1,35 +1,70 @@
-# Python
+# Git相关
+.git
+.gitignore
+.gitattributes
+
+# Python缓存
 __pycache__
 *.pyc
 *.pyo
 *.pyd
 .Python
-*.py[cod]
-*$py.class
-.pytest_cache
-.coverage
-coverage.xml
-.ruff_cache
+*.so
+*.egg
 *.egg-info
 dist
 build
+.eggs
+.pytest_cache
+.mypy_cache
+.ruff_cache
 
-# Development
-.env
+# 虚拟环境
+venv
+env
+ENV
 .venv
-env/
-venv/
-ENV/
-.idea
+
+# IDE相关
 .vscode
+.idea
 *.swp
 *.swo
+*~
 .DS_Store
 
-# Project specific
-*.log
-benchmarks.log
-runs/
+# 训练输出和数据（这些应该通过volume挂载）
+runs/*
+data/*
+weights/*
+*.pt
+*.pth
+*.onnx
+*.engine
+*.trt
 
-# Dependencies
-node_modules/
+# 文档
+docs/*
+*.md
+!README.md
+!README_知识蒸馏.md
+
+# 临时文件
+*.log
+*.tmp
+tmp/*
+temp/*
+
+# 测试文件
+tests/*
+
+# Docker相关
+Dockerfile*
+.dockerignore
+docker-compose.yml
+
+# 其他
+*.csv
+*.json
+wandb/
+.cache/
