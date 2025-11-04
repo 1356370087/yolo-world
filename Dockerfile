@@ -1,6 +1,3 @@
-# YOLO-World Docker镜像
-# 将完整项目打包，提供统一入口点执行训练、知识蒸馏和精度评估
-
 # 使用PyTorch CUDA基础镜像（devel版本包含完整的CUDA工具链）
 FROM pytorch/pytorch:2.5.0-cuda12.1-cudnn9-devel
 
@@ -64,12 +61,16 @@ RUN pip install --upgrade pip && \
     scikit-learn \
     Requests \
     psutil \
-    pytest && \
+    pytest \
+    # MinIO客户端支持 \
+    minio \
+    urllib3 && \
     # 清理缓存 \
     rm -rf ~/.cache/pip
 
 # 创建数据和输出目录, 用于volume挂载
-RUN mkdir -p /workspace/yolo-world/data \
+RUN mkdir -p  \
+    /workspace/yolo-world/data \
     /workspace/yolo-world/runs
 
 # 设置脚本执行权限
@@ -102,14 +103,8 @@ CMD ["--script", "help"]
 # ===========================================================================================
 
 # 1. 构建镜像 (Build Image)
-# 
-# 方式1：使用默认用户 (UID=1000, GID=1000)
 # docker build -t yolo-world:latest .
 #
-# 方式2：指定与宿主机zhz用户匹配的UID和GID（推荐）
-# 首先查看zhz用户的UID和GID：id zhz
-# 然后使用对应的值构建：
-# docker build --build-arg USER_ID=$(id -u zhz) --build-arg GROUP_ID=$(id -g zhz) -t yolo-world:latest .
 
 # 2. 查看帮助信息 (Show Help)
 # docker run --rm yolo-world:latest

@@ -1,0 +1,46 @@
+# YOLO-World 数据集配置文件（MinIO版本示例）
+# 此文件应该上传到MinIO中，与数据集放在同一个目录下
+
+# 注意：path字段在MinIO模式下会被自动修改为容器内路径
+# 上传到MinIO时，path可以是任意值或空，容器启动时会自动设置为 /workspace/yolo-world/data
+path: /workspace/yolo-world/data  # 将被自动设置
+
+# 训练集、验证集、测试集的相对路径
+# 这些路径是相对于path的，容器会自动从MinIO下载这些目录
+train: train  # 训练图像目录
+val: val      # 验证图像目录
+test: test    # 测试图像目录
+
+# 类别定义
+names:
+  0: tank          # 坦克
+  1: armored_vehicle  # 装甲车
+  2: aircraft      # 飞机
+  3: helicopter    # 直升机
+  4: ship          # 舰船
+  5: vehicle       # 车辆
+
+# MinIO结构示例：
+# 假设 MINIO_DATASET_PREFIX=datasets/military
+# 
+# MinIO桶结构：
+# yolo-datasets/
+# └── datasets/
+#     └── military/
+#         ├── data.yaml          # 此配置文件
+#         ├── train/             # 训练集目录
+#         │   ├── images/
+#         │   │   ├── img001.jpg
+#         │   │   ├── img002.jpg
+#         │   │   └── ...
+#         │   └── labels/
+#         │       ├── img001.txt
+#         │       ├── img002.txt
+#         │       └── ...
+#         ├── val/               # 验证集目录
+#         │   ├── images/
+#         │   └── labels/
+#         └── test/              # 测试集目录（可选）
+#             ├── images/
+#             └── labels/
+
