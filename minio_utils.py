@@ -152,38 +152,42 @@ class MinIOManager:
         print(f"✓ 完成下载 {downloaded} 个文件\n")
         return downloaded
     
-    def upload_file(self, file_path: str, object_name: str) -> bool:
+    def upload_file(self, file_path: str, object_name: str, verbose: bool = True) -> bool:
         """
         上传单个文件到MinIO
         
         Args:
             file_path: 本地文件路径
             object_name: MinIO中的对象路径
+            verbose: 是否打印详细日志
             
         Returns:
             是否上传成功
         """
         try:
             self.client.fput_object(self.bucket, object_name, file_path)
-            print(f"  ✓ 上传: {file_path} -> {object_name}")
+            if verbose:
+                print(f"  ✓ 上传: {file_path} -> {object_name}")
             return True
             
         except Exception as e:
             print(f"  ✗ 上传失败 {file_path}: {e}")
             return False
     
-    def upload_directory(self, local_dir: str, prefix: str) -> int:
+    def upload_directory(self, local_dir: str, prefix: str, verbose: bool = True) -> int:
         """
         递归上传本地目录到MinIO
         
         Args:
             local_dir: 本地目录路径
             prefix: MinIO中的目录前缀
+            verbose: 是否打印详细日志
             
         Returns:
             上传的文件数量
         """
-        print(f"\n上传目录: {local_dir} -> {prefix}")
+        if verbose:
+            print(f"\n上传目录: {local_dir} -> {prefix}")
         
         local_path = Path(local_dir)
         if not local_path.exists():
@@ -198,10 +202,11 @@ class MinIOManager:
                 object_name = f"{prefix}/{relative_path}".replace('\\', '/')
                 
                 # 上传文件
-                if self.upload_file(str(file_path), object_name):
+                if self.upload_file(str(file_path), object_name, verbose=verbose):
                     uploaded += 1
         
-        print(f"✓ 完成上传 {uploaded} 个文件\n")
+        if verbose:
+            print(f"✓ 完成上传 {uploaded} 个文件\n")
         return uploaded
     
     def download_dataset(self, dataset_prefix: str, local_data_dir: str = "/workspace/yolo-world/data") -> bool:

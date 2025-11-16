@@ -77,7 +77,7 @@ MinIO模式使用说明:
      --batch 16 \\
      --device 0
 
-2. MinIO模式（推荐）
+2. MinIO模式 - 训练（推荐）
    docker run --gpus all --ipc=host \\
      -e MINIO_ENDPOINT=minio.example.com:9000 \\
      -e MINIO_ACCESS_KEY=your_access_key \\
@@ -106,7 +106,80 @@ MinIO模式使用说明:
      --data /workspace/yolo-world/data/data.yaml \\
      --epochs 300
 
-4. 测试MinIO连接
+4. MinIO模式 - 精度评估（模型和数据集都从MinIO/URL获取）
+   docker run --rm --gpus all --ipc=host \\
+     -e MINIO_ENDPOINT=172.22.121.109:9000 \\
+     -e MINIO_ACCESS_KEY=minio \\
+     -e MINIO_SECRET_KEY=minio123456 \\
+     -e MINIO_BUCKET=underwater \\
+     -e MINIO_DATASET_PREFIX=datasets/military.zip \\
+     yolo-world:latest \\
+     --script validate \\
+     --model http://172.22.121.109:9000/underwater/training_results/20251105_005403/detect/train/weights/best.pt \\
+     --data /workspace/yolo-world/data/data.yaml \\
+     --batch 16 \\
+     --device 0
+
+5. MinIO模式 - 图片预测（从MinIO下载图片并上传结果）
+   docker run --rm --gpus all --ipc=host \\
+     -e MINIO_ENDPOINT=172.22.121.109:9000 \\
+     -e MINIO_ACCESS_KEY=minio \\
+     -e MINIO_SECRET_KEY=minio123456 \\
+     -e MINIO_BUCKET=underwater \\
+     yolo-world:latest \\
+     --script predict \\
+     --type image \\
+     --model /workspace/yolo-world/weights/best.pt \\
+     --minio_source predict_input/test_images \\
+     --minio_output_prefix results/predict_20241110 \\
+     --conf 0.25 \\
+     --device 0
+
+5a. HTTP URL模式 - 图片预测（从HTTP URL下载zip压缩包并解压）
+   docker run --rm --gpus all --ipc=host \\
+     -e MINIO_ENDPOINT=172.22.121.109:9000 \\
+     -e MINIO_ACCESS_KEY=minio \\
+     -e MINIO_SECRET_KEY=minio123456 \\
+     -e MINIO_BUCKET=underwater \\
+     yolo-world:latest \\
+     --script predict \\
+     --type image \\
+     --model http://172.22.121.109:9000/underwater/training_results/20251109_000933/detect/train/weights/best.pt \\
+     --minio_source http://172.22.121.109:9000/underwater/file/2025/11/14/1763105768406_val.zip \\
+     --minio_output_prefix results/predict_20241114 \\
+     --conf 0.25 \\
+     --device 0
+
+6. MinIO模式 - 视频预测（从MinIO下载视频并上传结果）
+   docker run --rm --gpus all --ipc=host \\
+     -e MINIO_ENDPOINT=172.22.121.109:9000 \\
+     -e MINIO_ACCESS_KEY=minio \\
+     -e MINIO_SECRET_KEY=minio123456 \\
+     -e MINIO_BUCKET=underwater \\
+     yolo-world:latest \\
+     --script predict \\
+     --type video \\
+     --model /workspace/yolo-world/weights/best.pt \\
+     --minio_source videos/test_video.mp4 \\
+     --minio_output_prefix results/video_predict_20241110 \\
+     --conf 0.25 \\
+     --half \\
+     --device 0
+
+7. 本地目录映射 - 图片预测
+   docker run --rm --gpus all --ipc=host \\
+     -v /path/to/images:/workspace/yolo-world/test_images \\
+     -v /path/to/results:/workspace/yolo-world/runs/predict \\
+     yolo-world:latest \\
+     --script predict \\
+     --type image \\
+     --model /workspace/yolo-world/weights/best.pt \\
+     --source /workspace/yolo-world/test_images \\
+     --output /workspace/yolo-world/runs/predict \\
+     --conf 0.25 \\
+     --device 0
+
+8. 测试MinIO连接
    docker run --rm \\
      -e MINIO_ENDPOINT=minio.example.com:9000 \\
      -e MINIO_ACCESS_KEY=your_access_key \\
@@ -115,7 +188,7 @@ MinIO模式使用说明:
      yolo-world:latest \\
      --script test-minio
 
-5. 交互模式
+9. 交互模式
    docker run -it --gpus all yolo-world:latest --script bash
 
 ====================================================================
@@ -284,14 +357,25 @@ main() {
         
         predict|infer)
             print_info "启动模型推理..."
-            if [ -f "predict.py" ]; then
-                print_info "命令: python predict.py $@"
-                echo ""
-                exec python predict.py "$@"
+            
+            # MinIO数据下载（如果启用且需要）
+            # 注意：predict支持通过--use_minio和--minio_source直接控制
+            # 这里不自动下载数据集，而是让predict.py自己处理
+            
+            if is_minio_enabled; then
+                print_info "MinIO模式已启用，predict.py将自动处理文件下载"
             else
-                print_error "predict.py 文件不存在"
-                exit 1
+                print_info "使用本地目录映射模式"
             fi
+            
+            print_info "命令: python predict.py --mode cmd $@"
+            echo ""
+            
+            # 执行推理（不使用exec，这样推理完成后可以继续执行后续命令）
+            python predict.py --mode cmd "$@"
+            PREDICT_EXIT_CODE=$?
+            
+            exit $PREDICT_EXIT_CODE
             ;;
         
         test-minio)

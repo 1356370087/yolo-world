@@ -26,6 +26,9 @@ warnings.filterwarnings('ignore')
 import argparse
 from pathlib import Path
 import torch
+import os
+from urllib.parse import urlparse
+import requests
 
 from distillation_trainer import DistillationTrainer
 from ultralytics import YOLO
@@ -134,14 +137,140 @@ def parse_args():
     return parser.parse_args()
 
 
+def download_model_from_url(url: str, local_dir: str = "/workspace/yolo-world/weights") -> str:
+    """
+    从URL下载模型文件
+    
+    Args:
+        url: 模型文件的URL
+        local_dir: 本地保存目录
+        
+    Returns:
+        下载后的本地文件路径
+    """
+    print(f"\n正在从URL下载教师模型: {url}")
+    
+    # 确保目标目录存在
+    Path(local_dir).mkdir(parents=True, exist_ok=True)
+    
+    # 从URL提取文件名
+    parsed_url = urlparse(url)
+    filename = os.path.basename(parsed_url.path)
+    if not filename:
+        filename = "teacher_model.pt"
+    
+    local_path = os.path.join(local_dir, filename)
+    
+    try:
+        # 下载文件（支持大文件流式下载）
+        response = requests.get(url, stream=True, timeout=300)
+        response.raise_for_status()
+        
+        total_size = int(response.headers.get('content-length', 0))
+        downloaded = 0
+        
+        with open(local_path, 'wb') as f:
+            for chunk in response.iter_content(chunk_size=8192):
+                if chunk:
+                    f.write(chunk)
+                    downloaded += len(chunk)
+                    if total_size > 0:
+                        percent = (downloaded / total_size) * 100
+                        print(f"\r  下载进度: {percent:.1f}% ({downloaded}/{total_size} bytes)", end='')
+        
+        print(f"\n✓ 教师模型下载完成: {local_path}")
+        return local_path
+        
+    except Exception as e:
+        print(f"\n✗ 教师模型下载失败: {e}")
+        raise
+
+
+def download_model_from_minio(object_name: str, local_dir: str = "/workspace/yolo-world/weights") -> str:
+    """
+    从MinIO下载模型文件
+    
+    Args:
+        object_name: MinIO中的对象路径
+        local_dir: 本地保存目录
+        
+    Returns:
+        下载后的本地文件路径
+    """
+    print(f"\n正在从MinIO下载教师模型: {object_name}")
+    
+    try:
+        from minio_utils import MinIOManager
+        
+        # 初始化MinIO管理器
+        manager = MinIOManager()
+        
+        # 确保目标目录存在
+        Path(local_dir).mkdir(parents=True, exist_ok=True)
+        
+        # 提取文件名
+        filename = os.path.basename(object_name)
+        local_path = os.path.join(local_dir, filename)
+        
+        # 下载模型
+        if manager.download_file(object_name, local_path):
+            print(f"✓ 教师模型下载完成: {local_path}")
+            return local_path
+        else:
+            raise Exception(f"从MinIO下载教师模型失败: {object_name}")
+            
+    except Exception as e:
+        print(f"\n✗ 从MinIO下载教师模型失败: {e}")
+        raise
+
+
+def prepare_teacher_model_path(model_path: str) -> str:
+    """
+    准备教师模型路径（如果是URL或MinIO路径，则下载）
+    
+    Args:
+        model_path: 模型路径（可以是本地路径、HTTP URL或MinIO路径）
+        
+    Returns:
+        本地模型文件路径
+    """
+    # 检查是否是HTTP/HTTPS URL
+    if model_path.startswith('http://') or model_path.startswith('https://'):
+        return download_model_from_url(model_path)
+    
+    # 检查是否是MinIO路径（通过环境变量判断）
+    # 如果路径不存在且配置了MinIO，尝试从MinIO下载
+    if not os.path.exists(model_path):
+        # 检查是否配置了MinIO
+        if os.getenv('MINIO_ENDPOINT') and os.getenv('MINIO_ACCESS_KEY'):
+            print(f"本地教师模型文件不存在: {model_path}")
+            print("检测到MinIO配置，尝试从MinIO下载...")
+            
+            # 假设model_path是MinIO中的对象名
+            try:
+                return download_model_from_minio(model_path)
+            except Exception as e:
+                print(f"从MinIO下载失败: {e}")
+                print(f"将使用原始路径: {model_path}")
+    
+    # 本地路径
+    return model_path
+
+
 def main():
     """主函数"""
     args = parse_args()
     
+    # 准备教师模型路径（支持URL和MinIO下载）
+    print(f"\n原始教师模型路径: {args.teacher}")
+    teacher_path_str = prepare_teacher_model_path(args.teacher)
+    teacher_path = Path(teacher_path_str)
+    
     # 验证教师模型路径
-    teacher_path = Path(args.teacher)
     if not teacher_path.exists():
         raise FileNotFoundError(f"教师模型不存在: {teacher_path}")
+    
+    print(f"实际教师模型路径: {teacher_path}")
     
     print("=" * 80)
     print("YOLO-World 知识蒸馏训练".center(80))

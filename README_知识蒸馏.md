@@ -450,10 +450,10 @@ python train_distillation.py \
 
 ```bash
 # 测试教师模型
-python predict.py --model runs/detect/train/weights/best.pt --data data.yaml
+python image_predict.py --model runs/detect/train/weights/best.pt --data data.yaml
 
 # 测试学生模型
-python predict.py --model runs/distillation/exp/weights/best.pt --data data.yaml
+python image_predict.py --model runs/distillation/exp/weights/best.pt --data data.yaml
 ```
 
 **方法3：运行评估脚本**
