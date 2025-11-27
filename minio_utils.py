@@ -68,7 +68,7 @@ class MinIOManager:
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
             
             self.client = Minio(
-                self.endpoint,
+                endpoint=self.endpoint,
                 access_key=self.access_key,
                 secret_key=self.secret_key,
                 secure=self.secure,
@@ -84,7 +84,7 @@ class MinIOManager:
             )
             
             # 检查桶是否存在
-            if not self.client.bucket_exists(self.bucket):
+            if not self.client.bucket_exists(bucket_name=self.bucket):
                 raise ValueError(f"MinIO桶 '{self.bucket}' 不存在")
                 
             print(f"✓ MinIO连接成功: {self.endpoint}/{self.bucket}")
@@ -108,7 +108,7 @@ class MinIOManager:
             Path(file_path).parent.mkdir(parents=True, exist_ok=True)
             
             # 下载文件
-            self.client.fget_object(self.bucket, object_name, file_path)
+            self.client.fget_object(bucket_name=self.bucket, object_name=object_name, file_path=file_path)
             print(f"  ✓ 下载: {object_name} -> {file_path}")
             return True
             
@@ -133,7 +133,7 @@ class MinIOManager:
         Path(local_dir).mkdir(parents=True, exist_ok=True)
         
         # 列出所有对象
-        objects = self.client.list_objects(self.bucket, prefix=prefix, recursive=True)
+        objects = self.client.list_objects(bucket_name=self.bucket, prefix=prefix, recursive=True)
         
         downloaded = 0
         for obj in objects:
@@ -165,7 +165,7 @@ class MinIOManager:
             是否上传成功
         """
         try:
-            self.client.fput_object(self.bucket, object_name, file_path)
+            self.client.fput_object(bucket_name=self.bucket, object_name=object_name, file_path=file_path)
             if verbose:
                 print(f"  ✓ 上传: {file_path} -> {object_name}")
             return True
