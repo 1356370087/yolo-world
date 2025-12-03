@@ -477,11 +477,19 @@ class MinIOManager:
         print("="*80)
         
         try:
-            # 如果没有指定prefix，使用当前时间戳
+            # 如果没有指定prefix，根据数据集名称 + 时间戳自动生成
             if results_prefix is None:
                 from datetime import datetime
+
                 timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                results_prefix = f"training_results/{timestamp}"
+                dataset_name = self._extract_dataset_name()
+
+                if dataset_name:
+                    folder_name = f"{dataset_name}_{timestamp}"
+                else:
+                    folder_name = timestamp
+
+                results_prefix = f"training_results/{folder_name}"
             
             # 上传整个runs目录
             uploaded = self.upload_directory(local_runs_dir, results_prefix)
@@ -495,6 +503,31 @@ class MinIOManager:
         except Exception as e:
             print(f"\n✗ 训练结果上传失败: {e}")
             return False
+
+    @staticmethod
+    def _extract_dataset_name() -> Optional[str]:
+        """从MINIO_DATASET_PREFIX环境变量中提取数据集名称"""
+        dataset_prefix = os.getenv('MINIO_DATASET_PREFIX')
+        if not dataset_prefix:
+            return None
+
+        # 取路径最后一段并移除末尾斜杠
+        basename = dataset_prefix.rstrip('/').split('/')[-1]
+        if not basename:
+            return None
+
+        # 去掉压缩包扩展名
+        name, _ = os.path.splitext(basename)
+        candidate = name or basename
+
+        # 如果包含形如"123456_dataset"的前缀，去除纯数字部分
+        if '_' in candidate:
+            prefix, rest = candidate.split('_', 1)
+            if prefix.isdigit() and rest:
+                candidate = rest
+
+        candidate = candidate.strip('_- ')
+        return candidate or None
 
 
 def main():
