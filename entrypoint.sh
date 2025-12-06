@@ -36,7 +36,8 @@ YOLO-World Docker 镜像 - 统一命令行接口（支持MinIO）
 
 可用脚本:
     train          模型训练
-    distill        知识蒸馏训练
+    distill        知识蒸馏训练（纯图片数据集）
+    distill-text   知识蒸馏训练（图片-图片文本描述数据集）
     validate       模型精度评估
     predict        模型推理
     demo           运行演示
@@ -105,6 +106,36 @@ MinIO模式使用说明:
      --model yolov8x-worldv2.pt \\
      --data /workspace/yolo-world/data/data.yaml \\
      --epochs 300
+
+3a. MinIO模式 - 知识蒸馏（纯图片数据集）
+   docker run -it --rm --gpus all --ipc=host \\
+     -e MINIO_ENDPOINT=172.22.121.109:9000 \\
+     -e MINIO_ACCESS_KEY=minio \\
+     -e MINIO_SECRET_KEY=minio123456 \\
+     -e MINIO_BUCKET=underwater \\
+     -e MINIO_DATASET_PREFIX=file/2025/11/07/1762510311050_jg-light.zip \\
+     yolo-world:latest \\
+     --script distill \\
+     --teacher http://172.22.121.109:9000/underwater/training_results/20251109_000933/detect/train/weights/best.pt \\
+     --student yolov8s-worldv2 \\
+     --data /workspace/yolo-world/data/data.yaml \\
+     --epochs 300 \\
+     --device 1
+
+3b. MinIO模式 - 知识蒸馏（图片-图片文本描述数据集）
+   docker run -it --rm --gpus all --ipc=host \\
+     -e MINIO_ENDPOINT=172.22.121.109:9000 \\
+     -e MINIO_ACCESS_KEY=minio \\
+     -e MINIO_SECRET_KEY=minio123456 \\
+     -e MINIO_BUCKET=underwater \\
+     -e MINIO_DATASET_PREFIX=file/2025/11/07/1762510311050_jg-light.zip \\
+     yolo-world:latest \\
+     --script distill-text \\
+     --teacher http://172.22.121.109:9000/underwater/training_results/20251109_000933/detect/train/weights/best.pt \\
+     --student yolov8s-worldv2 \\
+     --data /workspace/yolo-world/data/data.yaml \\
+     --epochs 300 \\
+     --device 1
 
 4. MinIO模式 - 精度评估（模型和数据集都从MinIO/URL获取）
    docker run --rm --gpus all --ipc=host \\
@@ -308,7 +339,7 @@ main() {
             ;;
         
         distill|distillation)
-            print_info "启动知识蒸馏训练..."
+            print_info "启动知识蒸馏训练（纯图片数据集）..."
             
             # MinIO数据下载（如果启用）
             if is_minio_enabled; then
@@ -326,6 +357,35 @@ main() {
             
             # 执行蒸馏训练
             python train_distillation.py "$@"
+            TRAIN_EXIT_CODE=$?
+            
+            # 训练完成后上传结果（如果启用MinIO）
+            if is_minio_enabled && [ $TRAIN_EXIT_CODE -eq 0 ]; then
+                upload_results_to_minio
+            fi
+            
+            exit $TRAIN_EXIT_CODE
+            ;;
+        
+        distill-text)
+            print_info "启动知识蒸馏训练（图片-图片文本描述数据集）..."
+            
+            # MinIO数据下载（如果启用）
+            if is_minio_enabled; then
+                print_info "MinIO模式已启用"
+                if ! download_dataset_from_minio; then
+                    print_error "MinIO数据下载失败"
+                    exit 1
+                fi
+            else
+                print_info "使用本地目录映射模式"
+            fi
+            
+            print_info "命令: python train_distillation_text.py $@"
+            echo ""
+            
+            # 执行蒸馏训练（text-image专用版本）
+            python train_distillation_text.py "$@"
             TRAIN_EXIT_CODE=$?
             
             # 训练完成后上传结果（如果启用MinIO）
@@ -404,7 +464,7 @@ main() {
         *)
             print_error "未知的脚本: $SCRIPT"
             echo ""
-            print_info "可用的脚本: train, distill, validate, predict, demo, bash, test-minio, help"
+            print_info "可用的脚本: train, distill, distill-text, validate, predict, demo, bash, test-minio, help"
             echo ""
             show_help
             exit 1

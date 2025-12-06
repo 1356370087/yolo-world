@@ -1,12 +1,12 @@
 """
 知识蒸馏训练脚本
 用于训练YOLO-World学生模型，通过教师模型的知识蒸馏提升精度
+专门用于纯图片数据集的知识蒸馏
 
 参数说明：
     --teacher: 教师模型路径
     --student: 学生模型
-    --data: 数据集配置文件
-    --data-format: 数据集格式 (image 或 text_image)
+    --data: 数据集配置文件（YAML路径）
     --epochs: 训练轮次
     ... (其他标准训练参数)
 """
@@ -35,11 +35,7 @@ def parse_args():
     parser.add_argument('--student', type=str, default='yolov8s-worldv2.pt',
                         help='学生模型')
     parser.add_argument('--data', type=str, default='/home/zhz/workspace/python/yolo-world/data/military/data.yaml',
-                        help='数据集配置文件路径')
-
-    # [修改说明]: 新增参数，用于控制是否开启 Grounding 数据加载模式
-    parser.add_argument('--data-format', type=str, default='image', choices=['image', 'text_image'],
-                        help="数据集格式：'image' 表示纯图片检测数据集，'text_image' 表示图片+JSON文本描述数据集")
+                        help='数据集配置文件路径（YAML文件）')
 
     # 训练参数
     parser.add_argument('--epochs', type=int, default=300, help='训练轮次')
@@ -107,79 +103,6 @@ def prepare_teacher_model_path(model_path: str) -> str:
     return model_path
 
 
-def build_text_image_data_config(yaml_path_str):
-    """
-    [修改说明]: 为 text_image 模式构建包含 grounding_data 的数据字典。
-    逻辑：
-    1. 读取 YAML 文件获取基础路径。
-    2. 自动在 YAML 同级目录下寻找 .json 文件。
-    3. 构造 WorldTrainerFromScratch 需要的字典结构。
-    """
-    yaml_path = Path(yaml_path_str).absolute()
-    if not yaml_path.exists():
-        raise FileNotFoundError(f"YAML文件未找到: {yaml_path}")
-
-    data_root = yaml_path.parent
-
-    # 1. 查找JSON文件 (用于 Grounding)
-    # 假设 JSON 文件位于 YAML 同级目录或数据根目录
-    json_files = list(data_root.glob("*.json"))
-    if not json_files:
-        raise FileNotFoundError(f"在 {data_root} 中未找到JSON文件，text_image 模式需要 json 文件。")
-
-    # 默认使用找到的第一个JSON文件
-    json_file = json_files[0]
-    print(f"自动检测到Grounding JSON文件: {json_file}")
-
-    # 2. 读取yaml以获取 train 目录名称和类别信息
-    with open(yaml_path, 'r', encoding='utf-8') as f:
-        yaml_content = yaml.safe_load(f)
-
-    train_dir_name = yaml_content.get('train', 'train')
-
-    # 3. 构建训练图片路径
-    # 尝试两种常见结构：/dataset/train/images 或 /dataset/train
-    # data_root 通常是 yaml 所在的目录，或者是 yaml 中 path 指定的目录
-
-    base_path = Path(yaml_content.get('path', str(data_root)))
-    # 如果 path 是绝对路径，则忽略 data_root
-    if not base_path.is_absolute():
-        base_path = data_root / base_path
-
-    train_path_candidate_1 = base_path / train_dir_name / 'images'
-    train_path_candidate_2 = base_path / train_dir_name
-
-    if train_path_candidate_1.exists():
-        train_img_path = str(train_path_candidate_1)
-    else:
-        train_img_path = str(train_path_candidate_2)
-
-    print(f"Grounding 图片路径设为: {train_img_path}")
-
-    # 4. 构建数据字典 (参考 Ultralytics 官方示例结构)
-    # WorldTrainerFromScratch 会识别这种嵌套结构
-    data_config = dict(
-        train=dict(
-            yolo_data=[str(yaml_path)],
-            grounding_data=[
-                dict(
-                    img_path=train_img_path,
-                    json_file=str(json_file),
-                ),
-            ],
-        ),
-        val=dict(
-            yolo_data=[str(yaml_path)]
-        ),
-    )
-
-    # 传递 names 和 nc，防止 Trainer 找不到
-    if 'names' in yaml_content:
-        data_config['names'] = yaml_content['names']
-    if 'nc' in yaml_content:
-        data_config['nc'] = yaml_content['nc']
-
-    return data_config
 
 
 def main():
@@ -192,23 +115,12 @@ def main():
         raise FileNotFoundError(f"教师模型不存在: {teacher_path}")
 
     print("=" * 80)
-    print("YOLO-World 知识蒸馏训练".center(80))
-    print(f"模式: {args.data_format}")
+    print("YOLO-World 知识蒸馏训练 - 纯图片数据集".center(80))
     print("=" * 80)
 
-    # [修改说明]: 根据 dataset_format 处理 data 参数
-    if args.data_format == 'text_image':
-        print("正在构建 Text-Image 混合数据配置...")
-        try:
-            # 构建字典格式的 data 配置
-            data_cfg = build_text_image_data_config(args.data)
-        except Exception as e:
-            print(f"错误: 构建 text_image 数据配置失败: {e}")
-            return None
-    else:
-        print("使用标准 Image 模式 (YAML)")
-        # 标准模式，直接使用 yaml 路径字符串
-        data_cfg = str(Path(args.data).absolute())
+    # 使用标准 Image 模式，直接使用 yaml 路径字符串
+    print("使用标准 Image 模式 (YAML)")
+    data_cfg = str(Path(args.data).absolute())
 
     # 准备训练参数
     train_args = {
@@ -237,9 +149,6 @@ def main():
         'distill_temperature': args.temperature,
         'use_attention': args.use_attention,
         'progressive_distill': args.progressive_distill,
-
-        # 格式参数
-        'dataset_format': args.data_format,
 
         # 输出参数
         'project': args.project,

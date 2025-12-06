@@ -1,6 +1,7 @@
 """
 知识蒸馏训练器
 基于YOLO-World模型的高精度知识蒸馏训练
+专门用于纯图片数据集的知识蒸馏
 """
 
 import warnings
@@ -29,7 +30,7 @@ class DistillationTrainer(WorldTrainerFromScratch):
     知识蒸馏训练器
 
     继承自 WorldTrainerFromScratch，实现教师-学生模型的知识蒸馏训练。
-    支持 data 参数为普通 yaml 路径 (Image模式) 或 字典配置 (Text-Image/Grounding模式)。
+    专门用于纯图片数据集（Image模式），data 参数为普通 yaml 路径。
 
     特性：
         - 特征层蒸馏：传递中间层的表示能力
@@ -66,9 +67,6 @@ class DistillationTrainer(WorldTrainerFromScratch):
 
         # 是否使用渐进式蒸馏（随训练进行调整权重）
         self.progressive_distill = overrides.pop('progressive_distill', True)
-
-        # 数据集格式：'image' 或 'text_image'
-        self.dataset_format = overrides.pop('dataset_format', 'image')
 
         super().__init__(cfg, overrides, _callbacks)
 
@@ -250,18 +248,13 @@ class DistillationTrainer(WorldTrainerFromScratch):
 
         return channels
 
-    def _extract_features(self, model, x, txt_feats=None):
+    def _extract_features(self, model, x):
         """
         从模型中提取中间层特征
-
-        [修改说明]: 增加了对 YOLO-World 文本特征 (txt_feats) 的处理逻辑。
-        如果处于 text_image 模式，必须将文本特征传入 C2fAttn 和 WorldDetect 层。
+        专门用于纯图片数据集，不需要处理文本特征
         """
         features = []
         feature_indices = [15, 18, 21]  # P3, P4, P5对应的层索引
-
-        # 保存原始txt_feats用于WorldDetect (因为中间层可能会修改它)
-        ori_txt_feats = txt_feats.clone() if txt_feats is not None else None
 
         y = []
         for i, m in enumerate(model.model):
@@ -273,36 +266,24 @@ class DistillationTrainer(WorldTrainerFromScratch):
                 class_name = m.__class__.__name__
 
                 if 'C2fAttn' in class_name:
-                    # C2fAttn需要文本特征引导 attention
-                    if txt_feats is not None:
-                        x = m(x, txt_feats)
-                    else:
-                        # 如果是Image模式没有文本特征，创建全0的Dummy特征防止报错
-                        batch_size = x.shape[0] if isinstance(x, torch.Tensor) else x[0].shape[0]
-                        # 获取模型定义的类别数，默认为80
-                        nc = getattr(model, 'nc', 80)
-                        embed_dim = 512  # CLIP embedding dimension
-                        guide = torch.zeros(batch_size, nc, embed_dim, device=x.device, dtype=x.dtype)
-                        x = m(x, guide)
+                    # C2fAttn需要文本特征引导 attention，纯图片模式使用dummy特征
+                    batch_size = x.shape[0] if isinstance(x, torch.Tensor) else x[0].shape[0]
+                    nc = getattr(model, 'nc', 80)
+                    embed_dim = 512  # CLIP embedding dimension
+                    guide = torch.zeros(batch_size, nc, embed_dim, device=x.device, dtype=x.dtype)
+                    x = m(x, guide)
 
                 elif 'WorldDetect' in class_name:
-                    # WorldDetect需要text参数
-                    if ori_txt_feats is not None:
-                        x = m(x, ori_txt_feats)
-                    else:
-                        # Dummy text embedding
-                        batch_size = x[0].shape[0] if isinstance(x, list) else x.shape[0]
-                        nc = getattr(model, 'nc', 80)
-                        embed_dim = 512
-                        text = torch.zeros(batch_size, nc, embed_dim, device=x[0].device if isinstance(x, list) else x.device, dtype=x[0].dtype if isinstance(x, list) else x.dtype)
-                        x = m(x, text)
+                    # WorldDetect需要text参数，纯图片模式使用dummy特征
+                    batch_size = x[0].shape[0] if isinstance(x, list) else x.shape[0]
+                    nc = getattr(model, 'nc', 80)
+                    embed_dim = 512
+                    text = torch.zeros(batch_size, nc, embed_dim, device=x[0].device if isinstance(x, list) else x.device, dtype=x[0].dtype if isinstance(x, list) else x.dtype)
+                    x = m(x, text)
 
                 elif 'ImagePoolingAttn' in class_name:
-                    # ImagePoolingAttn会更新txt_feats
-                    if txt_feats is not None:
-                        txt_feats = m(x, txt_feats)
-                    else:
-                        x = m(x)
+                    # ImagePoolingAttn在纯图片模式下不需要文本特征
+                    x = m(x)
 
                 else:
                     x = m(x)
@@ -390,16 +371,11 @@ class DistillationTrainer(WorldTrainerFromScratch):
                 with autocast(self.amp):
                     batch = self.preprocess_batch(batch)
 
-                    # [修改说明]: 获取文本特征
-                    # WorldTrainerFromScratch 的 DataLoader 会在 batch 中放入 'txt_feats' (如果有的话)
-                    txt_feats = batch.get("txt_feats", None)
-
                     # 学生模型前向传播（带特征提取）
                     student_model = unwrap_model(self.model)
                     student_features, student_preds = self._extract_features(
                         student_model,
-                        batch["img"],
-                        txt_feats  # 传入文本特征
+                        batch["img"]
                     )
 
                     # 计算原始损失（硬标签）
@@ -414,8 +390,7 @@ class DistillationTrainer(WorldTrainerFromScratch):
                     with torch.no_grad():
                         teacher_features, teacher_preds = self._extract_features(
                             self.teacher_model,
-                            batch["img"],
-                            txt_feats  # 教师模型同样需要接收文本特征
+                            batch["img"]
                         )
 
                     # 准备蒸馏数据
