@@ -52,12 +52,12 @@ def parse_args():
     parser.add_argument('--amp', action='store_true', default=True, help='自动混合精度训练')
     parser.add_argument('--cache', action='store_true', default=False, help='在内存中缓存图像')
 
-    # 蒸馏参数（针对text_image数据集优化）
-    parser.add_argument('--alpha_feature', type=float, default=3.0, help='特征蒸馏损失权重（text_image模式建议更高）')
-    parser.add_argument('--alpha_response', type=float, default=1.5, help='响应蒸馏损失权重（text_image模式建议更高）')
-    parser.add_argument('--alpha_relation', type=float, default=1.0, help='关系蒸馏损失权重（text_image模式建议更高）')
-    parser.add_argument('--alpha_hard', type=float, default=0.7, help='原始损失权重（硬标签，text_image模式建议更高）')
-    parser.add_argument('--temperature', type=float, default=4.0, help='蒸馏温度（text_image模式建议更高）')
+    # 蒸馏参数
+    parser.add_argument('--alpha_feature', type=float, default=1.0, help='特征蒸馏损失权重')
+    parser.add_argument('--alpha_response', type=float, default=2.0, help='响应蒸馏损失权重')
+    parser.add_argument("--alpha_attention", type=float, default=1.0, help='注意力蒸馏权重')
+    parser.add_argument('--alpha_hard', type=float, default=1.0, help='原始损失权重')
+    parser.add_argument('--temperature', type=float, default=4.0, help='蒸馏温度')
     parser.add_argument('--use_attention', action='store_true', default=True, help='在特征蒸馏中使用注意力机制')
     parser.add_argument('--progressive_distill', action='store_true', default=True, help='使用渐进式蒸馏')
     
