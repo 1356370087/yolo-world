@@ -53,16 +53,22 @@ def parse_args():
     parser.add_argument('--cache', action='store_true', default=False, help='在内存中缓存图像')
 
     # 蒸馏参数
-    parser.add_argument('--alpha_feature', type=float, default=1.0, help='特征蒸馏损失权重')
-    parser.add_argument('--alpha_response', type=float, default=2.0, help='响应蒸馏损失权重')
+    # 【多物体场景优化】提高特征层对齐权重，帮助学生更好地区分不同物体的纹理特征
+    parser.add_argument('--alpha_feature', type=float, default=4.0, help='特征蒸馏损失权重（多物体场景建议4.0）')
+    # 【多物体场景优化】降低输出头权重，避免噪音干扰
+    parser.add_argument('--alpha_response', type=float, default=1.0, help='响应蒸馏损失权重（多物体场景建议1.0）')
     parser.add_argument("--alpha_attention", type=float, default=1.0, help='注意力蒸馏权重')
+    parser.add_argument('--alpha_relation', type=float, default=0.0, help='关系蒸馏权重（默认关闭）')
     parser.add_argument('--alpha_hard', type=float, default=1.0, help='原始损失权重')
     parser.add_argument('--temperature', type=float, default=4.0, help='蒸馏温度')
     parser.add_argument('--use_attention', action='store_true', default=True, help='在特征蒸馏中使用注意力机制')
     parser.add_argument('--progressive_distill', action='store_true', default=True, help='使用渐进式蒸馏')
+    parser.add_argument('--teacher_conf_thres', type=float, default=0.25,
+                        help='教师预测置信度阈值，过滤掉教师不确定的监督信号')
     
     # Text-Image专用参数
-    parser.add_argument('--text_embedding_weight', type=float, default=0.5, help='文本嵌入蒸馏损失权重')
+    # 【多物体场景优化】设为0，因为学生和教师用的都是同一个CLIP，没必要蒸馏文本嵌入
+    parser.add_argument('--text_embedding_weight', type=float, default=0.0, help='文本嵌入蒸馏损失权重（多物体场景建议0.0）')
     parser.add_argument('--adaptive_weight_schedule', action='store_true', default=True, 
                         help='使用自适应权重调度（针对text_image数据集）')
 
@@ -225,11 +231,13 @@ def main():
         'teacher_model': teacher_path,
         'alpha_feature': args.alpha_feature,
         'alpha_response': args.alpha_response,
+        'alpha_attention': args.alpha_attention,
         'alpha_relation': args.alpha_relation,
         'alpha_hard': args.alpha_hard,
         'distill_temperature': args.temperature,
         'use_attention': args.use_attention,
         'progressive_distill': args.progressive_distill,
+        'teacher_conf_thres': getattr(args, 'teacher_conf_thres', None),
         
         # Text-Image专用参数
         'text_embedding_weight': args.text_embedding_weight,
