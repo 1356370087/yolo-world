@@ -326,8 +326,8 @@ def val_with_hardcode():
     print("="*80)
     
     # 硬编码参数配置
-    model_path = "/home/zhz/workspace/python/yolo-world/runs/detect/train/weights/best.pt"
-    data_yaml = "/home/zhz/workspace/python/yolo-world/data/military/data.yaml"
+    model_path = "/home/zhz/workspace/python/yolo-world/runs/my-light-text-merge_20251216_103840/distillation_text/train/weights/best.pt"
+    data_yaml = "/home/zhz/workspace/python/yolo-world/data/my-light-text-merge/data.yaml"
     batch_size = 16
     img_size = 640
     device = 1

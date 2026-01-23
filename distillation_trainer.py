@@ -276,10 +276,16 @@ class DistillationTrainer(WorldTrainerFromScratch):
                 elif 'WorldDetect' in class_name:
                     # WorldDetect需要text参数，纯图片模式使用dummy特征
                     batch_size = x[0].shape[0] if isinstance(x, list) else x.shape[0]
-                    nc = getattr(model, 'nc', 80)
+                    # 使用WorldDetect自身的nc，而不是模型的nc
+                    nc = getattr(m, 'nc', getattr(model, 'nc', 80))
                     embed_dim = 512
                     text = torch.zeros(batch_size, nc, embed_dim, device=x[0].device if isinstance(x, list) else x.device, dtype=x[0].dtype if isinstance(x, list) else x.dtype)
-                    x = m(x, text)
+                    output = m(x, text)
+                    # WorldDetect在eval模式下返回(y, x)元组，在train模式下返回x列表
+                    if isinstance(output, tuple):
+                        x = output[1]  # 取特征列表x，忽略推理结果y
+                    else:
+                        x = output
 
                 elif 'ImagePoolingAttn' in class_name:
                     # ImagePoolingAttn在纯图片模式下不需要文本特征
