@@ -28,6 +28,8 @@ import yaml
 from pathlib import Path
 from urllib.parse import urlparse
 import requests
+import json
+import csv
 
 
 def download_model_from_url(url: str, local_dir: str = "/workspace/yolo-world/weights") -> str:
@@ -260,6 +262,92 @@ def parse_args():
     return parser.parse_args()
 
 
+def save_metrics_output(metrics, class_names=None, save_dir=None):
+    """
+    将精度评估结果保存为CSV文件，并输出JSON摘要行供Java端解析
+    
+    Args:
+        metrics: YOLO验证结果metrics对象
+        class_names: 类别名称字典 {class_id: class_name}
+        save_dir: CSV保存目录（默认为验证结果目录）
+    """
+    result_data = {
+        "classCount": 0,
+        "average": {
+            "mapAt50": None,
+            "mapAt50_95": None,
+            "precision": None,
+            "recall": None
+        },
+        "perClassResults": []
+    }
+    
+    if not hasattr(metrics, 'box'):
+        print("\n注意: 未能获取详细的精度指标")
+        # 即使没有指标，也输出JSON标记行
+        json_line = json.dumps(result_data, ensure_ascii=False)
+        print(f"<<<GETMAP_RESULT>>>" + json_line + "<<<END>>>")
+        return
+    
+    box_metrics = metrics.box
+    
+    # 填充平均指标
+    result_data["classCount"] = int(box_metrics.nc)
+    result_data["average"]["mapAt50"] = round(float(box_metrics.map50), 4)
+    result_data["average"]["mapAt50_95"] = round(float(box_metrics.map), 4)
+    result_data["average"]["precision"] = round(float(box_metrics.mp), 4)
+    result_data["average"]["recall"] = round(float(box_metrics.mr), 4)
+    
+    # 填充各类别指标
+    if hasattr(box_metrics, 'ap_class_index') and len(box_metrics.ap_class_index) > 0:
+        for idx, class_id in enumerate(box_metrics.ap_class_index):
+            map50 = float(box_metrics.ap50[idx]) if hasattr(box_metrics, 'ap50') and idx < len(box_metrics.ap50) else 0.0
+            map_val = float(box_metrics.ap[idx]) if hasattr(box_metrics, 'ap') and idx < len(box_metrics.ap) else 0.0
+            precision = float(box_metrics.p[idx]) if hasattr(box_metrics, 'p') and idx < len(box_metrics.p) else 0.0
+            recall = float(box_metrics.r[idx]) if hasattr(box_metrics, 'r') and idx < len(box_metrics.r) else 0.0
+            
+            class_id_int = int(class_id)
+            class_name = class_names.get(class_id_int, f"class_{class_id_int}") if class_names else f"class_{class_id_int}"
+            
+            result_data["perClassResults"].append({
+                "classId": class_id_int,
+                "className": class_name,
+                "mapAt50": round(map50, 4),
+                "mapAt50_95": round(map_val, 4),
+                "precision": round(precision, 4),
+                "recall": round(recall, 4)
+            })
+    
+    # 保存CSV文件
+    if save_dir is None:
+        save_dir = os.path.join("runs", "detect", "val", "exp")
+    csv_path = os.path.join(save_dir, "result.csv")
+    try:
+        os.makedirs(save_dir, exist_ok=True)
+        with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+            writer = csv.writer(f)
+            writer.writerow(["classId", "className", "mapAt50", "mapAt50_95", "precision", "recall"])
+            for cls in result_data["perClassResults"]:
+                writer.writerow([cls["classId"], cls["className"], cls["mapAt50"], cls["mapAt50_95"], cls["precision"], cls["recall"]])
+            writer.writerow(["", "all", result_data["average"]["mapAt50"], result_data["average"]["mapAt50_95"], result_data["average"]["precision"], result_data["average"]["recall"]])
+        print(f"\n✓ CSV结果已保存: {csv_path}")
+        try:
+            with open(csv_path, 'r', encoding='utf-8') as f:
+                csv_text = f.read().strip()
+            if csv_text:
+                print("<<<GETMAP_RESULT_CSV_START>>>")
+                print(csv_text)
+                print("<<<GETMAP_RESULT_CSV_END>>>")
+        except Exception as read_err:
+            print(f"\n⚠ CSV读取失败: {read_err}")
+    except Exception as e:
+        print(f"\n⚠ CSV保存失败: {e}")
+    
+    # 输出JSON摘要行（供Java端解析，使用明确标记便于提取）
+    json_line = json.dumps(result_data, ensure_ascii=False)
+    print(f"<<<GETMAP_RESULT>>>" + json_line + "<<<END>>>")
+
+
 def print_metrics(metrics, class_names=None):
 
     # 输出精度总结
@@ -363,6 +451,9 @@ def val_with_hardcode():
     # 打印指标（包含类别名称）
     print_metrics(metrics, class_names)
     
+    # 保存CSV和输出JSON摘要（供Java端解析）
+    save_metrics_output(metrics, class_names)
+    
     return metrics
 
 
@@ -432,6 +523,10 @@ def val_with_cmd(args):
     
     # 打印指标（包含类别名称）
     print_metrics(metrics, class_names)
+    
+    # 保存CSV和输出JSON摘要（供Java端解析）
+    save_dir = os.path.join(args.project, args.name) if hasattr(args, 'project') else None
+    save_metrics_output(metrics, class_names, save_dir=save_dir)
     
     return metrics
 
