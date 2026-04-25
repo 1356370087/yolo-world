@@ -1,355 +1,281 @@
 """
-知识蒸馏损失函数模块
-实现多种蒸馏损失以保持高精度
+Knowledge distillation loss functions for image-only YOLO-World training.
 """
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
+
+from ultralytics.utils import LOGGER
 
 
-class FeatureDistillationLoss(nn.Module):
-    """
-    特征蒸馏损失
-    通过蒸馏中间层特征来传递教师模型的表示能力
-    """
+class FeatureDistillationModule(nn.Module):
+    """Trainable feature alignment module owned by the student model."""
+
     def __init__(self, student_channels, teacher_channels, use_attention=True):
-        """
-        Args:
-            student_channels: 学生模型的特征通道数列表
-            teacher_channels: 教师模型的特征通道数列表
-            use_attention: 是否使用注意力机制增强蒸馏效果
-        """
         super().__init__()
         self.use_attention = use_attention
-        
-        # 创建通道对齐层，将学生特征映射到教师特征空间
-        self.align_modules = nn.ModuleList([
-            nn.Sequential(
-                nn.Conv2d(s_ch, t_ch, kernel_size=1, bias=False),
-                nn.BatchNorm2d(t_ch)
-            ) for s_ch, t_ch in zip(student_channels, teacher_channels)
-        ])
-        
-        # 如果使用注意力机制
+        self.align_modules = nn.ModuleList(
+            [
+                nn.Sequential(nn.Conv2d(s_ch, t_ch, kernel_size=1, bias=False), nn.BatchNorm2d(t_ch))
+                for s_ch, t_ch in zip(student_channels, teacher_channels)
+            ]
+        )
+
         if use_attention:
-            self.attention_modules = nn.ModuleList([
-                nn.Sequential(
-                    nn.Conv2d(t_ch, t_ch // 8, kernel_size=1),
-                    nn.ReLU(inplace=True),
-                    nn.Conv2d(t_ch // 8, t_ch, kernel_size=1),
-                    nn.Sigmoid()
-                ) for t_ch in teacher_channels
-            ])
-    
+            self.attention_modules = nn.ModuleList(
+                [
+                    nn.Sequential(
+                        nn.Conv2d(t_ch, max(t_ch // 8, 1), kernel_size=1),
+                        nn.ReLU(inplace=True),
+                        nn.Conv2d(max(t_ch // 8, 1), t_ch, kernel_size=1),
+                        nn.Sigmoid(),
+                    )
+                    for t_ch in teacher_channels
+                ]
+            )
+        else:
+            self.attention_modules = nn.ModuleList()
+
+    def _zero(self):
+        param = next(self.parameters(), None)
+        device = param.device if param is not None else "cpu"
+        return torch.tensor(0.0, device=device)
+
     def forward(self, student_features, teacher_features):
-        """
-        计算特征蒸馏损失
-        
-        Args:
-            student_features: 学生模型的特征列表 [P3, P4, P5]
-            teacher_features: 教师模型的特征列表 [P3, P4, P5]
-        
-        Returns:
-            特征蒸馏损失
-        """
-        # 处理特征数量不匹配的情况
         if len(student_features) != len(teacher_features):
-            import warnings
-            warnings.warn(f"特征数量不匹配: {len(student_features)} vs {len(teacher_features)}, 只使用匹配的特征")
-            min_len = min(len(student_features), len(teacher_features))
-            student_features = student_features[:min_len]
-            teacher_features = teacher_features[:min_len]
-        
-        if len(student_features) == 0:
-            return torch.tensor(0.0, device=self.align_modules[0].weight.device if self.align_modules else 'cpu')
-        
-        loss = 0.0
-        num_features = len(student_features)
-        
+            raise ValueError(
+                "Student/teacher feature levels differ: "
+                f"{len(student_features)} vs {len(teacher_features)}."
+            )
+
+        if not student_features:
+            return self._zero()
+
+        if len(self.align_modules) < len(student_features):
+            raise RuntimeError(
+                "Feature alignment module count does not match available features: "
+                f"{len(self.align_modules)} vs {len(student_features)}."
+            )
+
+        loss = self._zero()
         for i, (s_feat, t_feat) in enumerate(zip(student_features, teacher_features)):
-            # 确保不超出align_modules的范围
-            if i >= len(self.align_modules):
-                import warnings
-                warnings.warn(f"特征索引{i}超出align_modules范围，跳过此特征")
-                continue
-            
-            # 对齐学生特征到教师特征空间
             s_feat_aligned = self.align_modules[i](s_feat)
-            
-            # 调整空间尺寸（如果不匹配）
             if s_feat_aligned.shape[-2:] != t_feat.shape[-2:]:
                 s_feat_aligned = F.interpolate(
-                    s_feat_aligned, 
-                    size=t_feat.shape[-2:], 
-                    mode='bilinear', 
-                    align_corners=False
+                    s_feat_aligned, size=t_feat.shape[-2:], mode="bilinear", align_corners=False
                 )
-            
-            # 应用注意力机制
+
             if self.use_attention and i < len(self.attention_modules):
                 attention_map = self.attention_modules[i](t_feat)
                 t_feat = t_feat * attention_map
                 s_feat_aligned = s_feat_aligned * attention_map
-            
-            # 计算MSE损失，归一化以稳定训练
-            loss += F.mse_loss(
+
+            loss = loss + F.mse_loss(
                 F.normalize(s_feat_aligned.flatten(2), dim=2),
-                F.normalize(t_feat.flatten(2), dim=2)
+                F.normalize(t_feat.flatten(2), dim=2),
             )
-        
-        return loss / num_features
+
+        return loss / len(student_features)
 
 
 class ResponseDistillationLoss(nn.Module):
-    """
-    响应蒸馏损失
-    蒸馏检测头的输出，包括分类和回归结果
-    """
+    """Distill detection head outputs from compatible student/teacher heads."""
+
     def __init__(self, temperature=3.0, alpha_cls=1.0, alpha_box=1.0, alpha_dfl=1.0):
-        """
-        Args:
-            temperature: 蒸馏温度，控制软标签的平滑程度
-            alpha_cls: 分类蒸馏损失权重
-            alpha_box: 边界框蒸馏损失权重
-            alpha_dfl: DFL蒸馏损失权重
-        """
         super().__init__()
         self.temperature = temperature
         self.alpha_cls = alpha_cls
         self.alpha_box = alpha_box
         self.alpha_dfl = alpha_dfl
-    
+        self._warned_messages = set()
+
+    @staticmethod
+    def _zero_like(reference):
+        device = reference.device if isinstance(reference, torch.Tensor) else "cpu"
+        return torch.tensor(0.0, device=device)
+
+    def _warn_once(self, message):
+        if message not in self._warned_messages:
+            LOGGER.warning(message)
+            self._warned_messages.add(message)
+
+    def _empty_losses(self, reference):
+        return {
+            "cls_distill": self._zero_like(reference),
+            "dfl_distill": self._zero_like(reference),
+        }
+
+    def _level_kl(self, student, teacher):
+        return F.kl_div(
+            F.log_softmax(student / self.temperature, dim=-1),
+            F.softmax(teacher / self.temperature, dim=-1),
+            reduction="batchmean",
+        ) * (self.temperature**2)
+
     def forward(self, student_outputs, teacher_outputs):
-        """
-        计算响应蒸馏损失
-        
-        Args:
-            student_outputs: 学生模型输出 (cls_logits, box_preds, dfl_preds)
-            teacher_outputs: 教师模型输出 (cls_logits, box_preds, dfl_preds)
-        
-        Returns:
-            响应蒸馏损失字典
-        """
-        s_cls, s_box, s_dfl = student_outputs
-        t_cls, t_box, t_dfl = teacher_outputs
-        
-        losses = {}
-        
-        # 检查形状是否匹配
-        if s_cls.shape != t_cls.shape:
-            import warnings
-            warnings.warn(f"学生和教师输出形状不匹配: {s_cls.shape} vs {t_cls.shape}, 跳过响应蒸馏")
-            # 返回零损失
-            losses['cls_distill'] = torch.tensor(0.0, device=s_cls.device)
-            losses['box_distill'] = torch.tensor(0.0, device=s_box.device)
-            if s_dfl is not None:
-                losses['dfl_distill'] = torch.tensor(0.0, device=s_dfl.device)
-            return losses
-        
-        # 分类蒸馏损失 - 使用KL散度
-        if self.alpha_cls > 0 and s_cls.numel() > 0:
-            # 应用温度缩放
-            s_cls_soft = F.log_softmax(s_cls / self.temperature, dim=-1)
-            t_cls_soft = F.softmax(t_cls / self.temperature, dim=-1)
-            
-            cls_loss = F.kl_div(
-                s_cls_soft, 
-                t_cls_soft, 
-                reduction='batchmean'
-            ) * (self.temperature ** 2)
-            
-            losses['cls_distill'] = cls_loss * self.alpha_cls
-        
-        # 边界框蒸馏损失 - 使用平滑L1损失
-        if self.alpha_box > 0 and s_box.shape == t_box.shape and s_box.numel() > 0:
-            box_loss = F.smooth_l1_loss(s_box, t_box, reduction='mean')
-            losses['box_distill'] = box_loss * self.alpha_box
-        
-        # DFL蒸馏损失
-        if self.alpha_dfl > 0 and s_dfl is not None and t_dfl is not None:
-            if s_dfl.shape == t_dfl.shape and s_dfl.numel() > 0:
-                # DFL输出的蒸馏
-                s_dfl_soft = F.log_softmax(s_dfl / self.temperature, dim=-1)
-                t_dfl_soft = F.softmax(t_dfl / self.temperature, dim=-1)
-                
-                dfl_loss = F.kl_div(
-                    s_dfl_soft,
-                    t_dfl_soft,
-                    reduction='batchmean'
-                ) * (self.temperature ** 2)
-                
-                losses['dfl_distill'] = dfl_loss * self.alpha_dfl
-        
+        student_levels = student_outputs.get("levels", [])
+        teacher_levels = teacher_outputs.get("levels", [])
+        if len(student_levels) != len(teacher_levels):
+            raise RuntimeError(
+                "Response distillation requires matching feature levels, got "
+                f"{len(student_levels)} vs {len(teacher_levels)}."
+            )
+
+        if not student_levels:
+            return {}
+
+        cls_losses = []
+        dfl_losses = []
+        box_losses = []
+
+        for idx, (student_level, teacher_level) in enumerate(zip(student_levels, teacher_levels)):
+            student_cls = student_level.get("cls")
+            teacher_cls = teacher_level.get("cls")
+            if student_cls is None or teacher_cls is None:
+                raise RuntimeError(f"Missing cls logits for response distillation at level {idx}.")
+            if student_cls.shape != teacher_cls.shape:
+                raise RuntimeError(
+                    f"Response distillation class logits mismatch at level {idx}: "
+                    f"{tuple(student_cls.shape)} vs {tuple(teacher_cls.shape)}."
+                )
+            if self.alpha_cls > 0 and student_cls.numel() > 0:
+                cls_losses.append(self._level_kl(student_cls, teacher_cls) * self.alpha_cls)
+
+            student_dfl = student_level.get("dfl")
+            teacher_dfl = teacher_level.get("dfl")
+            if student_dfl is not None and teacher_dfl is not None:
+                if student_dfl.shape != teacher_dfl.shape:
+                    raise RuntimeError(
+                        f"Response distillation DFL mismatch at level {idx}: "
+                        f"{tuple(student_dfl.shape)} vs {tuple(teacher_dfl.shape)}."
+                    )
+                if self.alpha_dfl > 0 and student_dfl.numel() > 0:
+                    dfl_losses.append(self._level_kl(student_dfl, teacher_dfl) * self.alpha_dfl)
+            elif student_dfl is not None or teacher_dfl is not None:
+                self._warn_once(f"Skipping DFL response distillation at level {idx}: only one side provides DFL logits.")
+
+            student_box = student_level.get("box")
+            teacher_box = teacher_level.get("box")
+            if student_box is not None and teacher_box is not None:
+                if student_box.shape != teacher_box.shape:
+                    raise RuntimeError(
+                        f"Response distillation box mismatch at level {idx}: "
+                        f"{tuple(student_box.shape)} vs {tuple(teacher_box.shape)}."
+                    )
+                if self.alpha_box > 0 and student_box.numel() > 0:
+                    box_losses.append(F.smooth_l1_loss(student_box, teacher_box, reduction="mean") * self.alpha_box)
+            elif student_box is not None or teacher_box is not None:
+                self._warn_once(f"Skipping box response distillation at level {idx}: only one side provides boxes.")
+
+        reference = student_levels[0].get("cls")
+        losses = self._empty_losses(reference)
+        if cls_losses:
+            losses["cls_distill"] = torch.stack(cls_losses).mean()
+        if dfl_losses:
+            losses["dfl_distill"] = torch.stack(dfl_losses).mean()
+        if box_losses:
+            losses["box_distill"] = torch.stack(box_losses).mean()
         return losses
 
 
 class RelationDistillationLoss(nn.Module):
-    """
-    关系蒸馏损失
-    蒸馏特征之间的相关性和空间关系
-    """
-    def __init__(self):
+    """Lightweight relation distillation on pooled feature maps."""
+
+    def __init__(self, max_resolution=20):
         super().__init__()
-    
+        self.max_resolution = max_resolution
+
+    def _pool_feature(self, feature):
+        h, w = feature.shape[-2:]
+        target_size = (min(h, self.max_resolution), min(w, self.max_resolution))
+        if target_size != (h, w):
+            feature = F.adaptive_avg_pool2d(feature, target_size)
+        return feature
+
     def compute_similarity(self, feature):
-        """
-        计算特征的自相似性矩阵
-        
-        Args:
-            feature: 形状为 [B, C, H, W] 的特征图
-        
-        Returns:
-            相似性矩阵 [B, N, N]，其中 N = H * W
-        """
-        B, C, H, W = feature.shape
-        feature = feature.view(B, C, -1)  # [B, C, N]
-        
-        # L2归一化
+        feature = self._pool_feature(feature)
+        batch, channels, _, _ = feature.shape
+        feature = feature.view(batch, channels, -1)
         feature = F.normalize(feature, p=2, dim=1)
-        
-        # 计算相似性矩阵
-        similarity = torch.bmm(feature.transpose(1, 2), feature)  # [B, N, N]
-        
-        return similarity
-    
+        return torch.bmm(feature.transpose(1, 2), feature)
+
     def forward(self, student_features, teacher_features):
-        """
-        计算关系蒸馏损失
-        
-        Args:
-            student_features: 学生模型特征列表
-            teacher_features: 教师模型特征列表
-        
-        Returns:
-            关系蒸馏损失
-        """
-        # 处理特征数量不匹配的情况
-        if len(student_features) != len(teacher_features):
-            import warnings
-            warnings.warn(f"关系蒸馏: 特征数量不匹配: {len(student_features)} vs {len(teacher_features)}, 只使用匹配的特征")
-            min_len = min(len(student_features), len(teacher_features))
-            student_features = student_features[:min_len]
-            teacher_features = teacher_features[:min_len]
-        
-        if len(student_features) == 0:
-            return torch.tensor(0.0, device='cuda' if torch.cuda.is_available() else 'cpu')
-        
-        loss = 0.0
-        num_features = len(student_features)
-        
-        for s_feat, t_feat in zip(student_features, teacher_features):
-            # 调整空间尺寸
+        min_len = min(len(student_features), len(teacher_features))
+        if min_len == 0:
+            device = student_features[0].device if student_features else "cpu"
+            return torch.tensor(0.0, device=device)
+
+        loss = torch.tensor(0.0, device=student_features[0].device)
+        for s_feat, t_feat in zip(student_features[:min_len], teacher_features[:min_len]):
             if s_feat.shape[-2:] != t_feat.shape[-2:]:
-                s_feat = F.interpolate(
-                    s_feat, 
-                    size=t_feat.shape[-2:], 
-                    mode='bilinear', 
-                    align_corners=False
-                )
-            
-            # 计算相似性矩阵
-            s_sim = self.compute_similarity(s_feat)
-            t_sim = self.compute_similarity(t_feat)
-            
-            # 计算相似性矩阵之间的损失
-            loss += F.mse_loss(s_sim, t_sim)
-        
-        return loss / num_features
+                s_feat = F.interpolate(s_feat, size=t_feat.shape[-2:], mode="bilinear", align_corners=False)
+            loss = loss + F.mse_loss(self.compute_similarity(s_feat), self.compute_similarity(t_feat))
+        return loss / min_len
 
 
 class CombinedDistillationLoss(nn.Module):
-    """
-    组合蒸馏损失
-    整合特征蒸馏、响应蒸馏和关系蒸馏
-    """
+    """Combine feature, response, and relation distillation losses."""
+
     def __init__(
-        self, 
+        self,
         student_channels,
         teacher_channels,
         temperature=3.0,
         alpha_feature=2.0,
         alpha_response=1.0,
-        alpha_relation=0.5,
-        use_attention=True
+        alpha_relation=0.0,
+        use_attention=True,
+        relation_pool_size=20,
     ):
-        """
-        Args:
-            student_channels: 学生模型特征通道数
-            teacher_channels: 教师模型特征通道数
-            temperature: 蒸馏温度
-            alpha_feature: 特征蒸馏损失权重
-            alpha_response: 响应蒸馏损失权重
-            alpha_relation: 关系蒸馏损失权重
-            use_attention: 是否使用注意力机制
-        """
         super().__init__()
-        
         self.alpha_feature = alpha_feature
         self.alpha_response = alpha_response
         self.alpha_relation = alpha_relation
-        
-        # 特征蒸馏
-        if alpha_feature > 0:
-            self.feature_distill = FeatureDistillationLoss(
-                student_channels, 
-                teacher_channels,
-                use_attention=use_attention
-            )
-        
-        # 响应蒸馏
-        if alpha_response > 0:
-            self.response_distill = ResponseDistillationLoss(
-                temperature=temperature
-            )
-        
-        # 关系蒸馏
-        if alpha_relation > 0:
-            self.relation_distill = RelationDistillationLoss()
-    
-    def forward(self, student_data, teacher_data):
-        """
-        计算组合蒸馏损失
-        
-        Args:
-            student_data: 学生模型数据字典，包含 'features' 和 'outputs'
-            teacher_data: 教师模型数据字典，包含 'features' 和 'outputs'
-        
-        Returns:
-            损失字典
-        """
-        losses = {}
-        total_distill_loss = 0.0
-        
-        # 特征蒸馏损失
-        if self.alpha_feature > 0:
-            feature_loss = self.feature_distill(
-                student_data['features'],
-                teacher_data['features']
-            )
-            losses['feature_distill'] = feature_loss * self.alpha_feature
-            total_distill_loss += losses['feature_distill']
-        
-        # 响应蒸馏损失
-        if self.alpha_response > 0:
-            response_losses = self.response_distill(
-                student_data['outputs'],
-                teacher_data['outputs']
-            )
-            for key, value in response_losses.items():
-                losses[key] = value
-                total_distill_loss += value
-        
-        # 关系蒸馏损失
-        if self.alpha_relation > 0:
-            relation_loss = self.relation_distill(
-                student_data['features'],
-                teacher_data['features']
-            )
-            losses['relation_distill'] = relation_loss * self.alpha_relation
-            total_distill_loss += losses['relation_distill']
-        
-        losses['total_distill'] = total_distill_loss
-        
-        return losses
 
+        self.student_channels = student_channels
+        self.teacher_channels = teacher_channels
+        self.use_attention = use_attention
+        self.response_distill = (
+            ResponseDistillationLoss(temperature=temperature) if alpha_response > 0 else None
+        )
+        self.relation_distill = (
+            RelationDistillationLoss(max_resolution=relation_pool_size) if alpha_relation > 0 else None
+        )
+
+    def forward(self, student_data, teacher_data, feature_distill_module=None):
+        feature_reference = student_data["features"][0] if student_data["features"] else None
+        output_levels = student_data.get("outputs", {}).get("levels", [])
+        output_reference = output_levels[0].get("cls") if output_levels else None
+        reference = feature_reference if feature_reference is not None else output_reference
+        device = reference.device if isinstance(reference, torch.Tensor) else "cpu"
+        losses = {
+            "feature_distill": torch.tensor(0.0, device=device),
+            "cls_distill": torch.tensor(0.0, device=device),
+            "dfl_distill": torch.tensor(0.0, device=device),
+        }
+        total_distill_loss = torch.tensor(0.0, device=device)
+
+        if self.alpha_feature > 0:
+            if feature_distill_module is None:
+                raise RuntimeError("Feature distillation is enabled but no feature alignment module was provided.")
+            losses["feature_distill"] = (
+                feature_distill_module(student_data["features"], teacher_data["features"]) * self.alpha_feature
+            )
+            total_distill_loss = total_distill_loss + losses["feature_distill"]
+
+        if self.response_distill is not None:
+            response_losses = self.response_distill(student_data["outputs"], teacher_data["outputs"])
+            losses["cls_distill"] = response_losses.get("cls_distill", losses["cls_distill"])
+            losses["dfl_distill"] = response_losses.get("dfl_distill", losses["dfl_distill"])
+            total_distill_loss = total_distill_loss + losses["cls_distill"] + losses["dfl_distill"]
+            if "box_distill" in response_losses:
+                losses["box_distill"] = response_losses["box_distill"]
+                total_distill_loss = total_distill_loss + losses["box_distill"]
+
+        if self.relation_distill is not None:
+            losses["relation_distill"] = self.relation_distill(student_data["features"], teacher_data["features"]) * self.alpha_relation
+            total_distill_loss = total_distill_loss + losses["relation_distill"]
+
+        losses["total_distill"] = total_distill_loss
+        return losses
